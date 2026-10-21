@@ -1,0 +1,121 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "cluster" }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "puppygraph.computeName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "puppygraph.labels" . | nindent 4 }}
+    app: {{ include "puppygraph.computeName" . }}
+spec:
+  serviceName: {{ include "puppygraph.computeServiceName" . }}
+  podManagementPolicy: "Parallel"
+  replicas: {{ .Values.compute.replicas }}
+  selector:
+    matchLabels:
+      {{- include "puppygraph.selectorLabels" . | nindent 6 }}
+      app: {{ include "puppygraph.computeName" . }}
+  template:
+    metadata:
+      labels:
+        {{- include "puppygraph.selectorLabels" . | nindent 8 }}
+        app: {{ include "puppygraph.computeName" . }}
+      {{- with .Values.compute.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if .Values.rootless }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      {{- end }}
+      serviceAccountName: {{ include "puppygraph.serviceAccountName" . }}
+      {{- if .Values.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret }}
+      {{- end }}
+      {{- if .Values.nodeSelectors }}
+      nodeSelector:
+        {{- range $key, $value := .Values.nodeSelectors}}
+        {{$key}}: {{$value | quote }}
+        {{- end }}
+      {{ end }}
+      {{- with .Values.compute.extraPodSpec }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+      {{- $computeImageRepository := default .Values.image.repository .Values.compute.image.repository }}
+      {{- $computeImageTag := default (default .Chart.AppVersion .Values.image.tag) .Values.compute.image.tag }}
+      {{- $computeImagePullPolicy := default .Values.image.pullPolicy .Values.compute.image.pullPolicy }}
+      containers:
+        - name: {{ include "puppygraph.computeName" . }}
+          image: "{{ $computeImageRepository }}:{{ $computeImageTag }}"
+          imagePullPolicy: {{ $computeImagePullPolicy }}
+          {{- if .Values.secrets.existingSecretName }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.existingSecretName }}
+          {{- end }}
+          env:
+            - name: COMPUTE_NODE
+              value: "true"
+            - name: CONTROLPLANE_ADDR
+              value: "{{ include "puppygraph.controlplaneServiceName" . }}:8082"
+            - name: STORAGE_PATH_ROOT
+              value: "/data/storage"
+            - name: SCRATCH_PATH_ROOT
+              value: "/data/scratch"
+            {{- range $key, $value := .Values.env.common }}
+            - name: {{ $key }}
+              value: "{{ $value }}"
+            {{- end }}
+          volumeMounts:
+            {{- if or .Values.config.presetSchema .Values.config.files }}
+            - name: volume-config-puppygraph
+              mountPath: /etc/config/puppygraph/
+              readOnly: true
+            {{- end}}
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.compute.resources | nindent 12 }}
+          {{/* Compute readiness probe is configurable via values.compute.readinessProbe. */}}
+          {{- $readinessProbe := default (dict) .Values.compute.readinessProbe }}
+          {{- $readinessProbeEnabled := true }}
+          {{- if hasKey $readinessProbe "enabled" }}
+          {{- $readinessProbeEnabled = (index $readinessProbe "enabled") }}
+          {{- end }}
+          {{- if $readinessProbeEnabled }}
+          readinessProbe:
+            httpGet:
+              path: {{ include "puppygraph.healthzPath" . }}
+              port: 8083
+            initialDelaySeconds: {{ default 30 (index $readinessProbe "initialDelaySeconds") }}
+            timeoutSeconds: {{ default 3 (index $readinessProbe "timeoutSeconds") }}
+            periodSeconds: {{ default 10 (index $readinessProbe "periodSeconds") }}
+            failureThreshold: {{ default 5 (index $readinessProbe "failureThreshold") }}
+          {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "/home/ubuntu/prestop.sh"]
+          {{- with .Values.compute.extraContainerSpec }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
+      terminationGracePeriodSeconds: 60
+      {{- if or .Values.config.presetSchema .Values.config.files }}
+      volumes:
+        - name: volume-config-puppygraph
+          configMap:
+            name: {{ include "puppygraph.configMapName" . }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ include "puppygraph.storageClassName" . }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}
+{{- end }}

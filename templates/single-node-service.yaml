@@ -1,0 +1,35 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "single-node" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "puppygraph.singleNodeServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "puppygraph.labels" . | nindent 4 }}
+  {{- with .Values.service.singleNode.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $serviceType := .Values.service.singleNode.type | default "ClusterIP" }}
+  type: {{ $serviceType }}
+  {{- if and (eq $serviceType "LoadBalancer") .Values.service.singleNode.loadBalancerClass }}
+  loadBalancerClass: {{ .Values.service.singleNode.loadBalancerClass | quote }}
+  {{- end }}
+  selector:
+    {{- include "puppygraph.selectorLabels" . | nindent 4 }}
+    app: {{ include "puppygraph.singleNodeName" . }}
+  ports:
+    - name: web
+      protocol: TCP
+      port: 8081
+      targetPort: 8081
+    - name: gremlin
+      protocol: TCP
+      port: 8182
+      targetPort: 8182
+    - name: bolt
+      protocol: TCP
+      port: 7687
+      targetPort: 7687
+{{- end }}

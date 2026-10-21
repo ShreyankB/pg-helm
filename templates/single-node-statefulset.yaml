@@ -1,0 +1,152 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "single-node" }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "puppygraph.singleNodeName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "puppygraph.labels" . | nindent 4 }}
+    app: {{ include "puppygraph.singleNodeName" . }}
+spec:
+  serviceName: {{ include "puppygraph.singleNodeServiceName" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "puppygraph.selectorLabels" . | nindent 6 }}
+      app: {{ include "puppygraph.singleNodeName" . }}
+  template:
+    metadata:
+      labels:
+        {{- include "puppygraph.selectorLabels" . | nindent 8 }}
+        app: {{ include "puppygraph.singleNodeName" . }}
+      {{- with .Values.singleNode.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if .Values.rootless }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      {{- end }}
+      serviceAccountName: {{ include "puppygraph.serviceAccountName" . }}
+      {{- if .Values.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret }}
+      {{- end }}
+      {{- if .Values.nodeSelectors }}
+      nodeSelector:
+        {{- range $key, $value := .Values.nodeSelectors}}
+        {{$key}}: {{$value | quote }}
+        {{- end }}
+      {{ end }}
+      {{- with .Values.singleNode.extraPodSpec }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
+      {{- $imageRepository := default .Values.image.repository .Values.singleNode.image.repository }}
+      {{- $imageTag := default (default .Chart.AppVersion .Values.image.tag) .Values.singleNode.image.tag }}
+      {{- $imagePullPolicy := default .Values.image.pullPolicy .Values.singleNode.image.pullPolicy }}
+      containers:
+        - name: {{ include "puppygraph.singleNodeName" . }}
+          image: "{{ $imageRepository }}:{{ $imageTag }}"
+          imagePullPolicy: {{ $imagePullPolicy }}
+          {{- if .Values.secrets.existingSecretName }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.existingSecretName }}
+          {{- end }}
+          {{/* No CONTROLPLANE, LEADER, COMPUTE_NODE or CONTROLPLANE_ADDR: the image then starts the controlplane and the node agent in this one container. */}}
+          env:
+            - name: CONTROLPLANE_REGISTRY_STORAGEPATH
+              value: "/data/registry.db"
+            - name: STORAGE_PATH_ROOT
+              value: "/data/storage"
+            - name: SCRATCH_PATH_ROOT
+              value: "/data/scratch"
+            {{- if .Values.config.presetSchema }}
+            - name: SCHEMA_PATH
+              value: /etc/config/puppygraph/schema.json
+            {{- end }}
+            {{- range $key, $value := .Values.env.common }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.env.singleNode }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if and .Values.secrets.create (not .Values.secrets.existingSecretName) }}
+            {{- range $key, $value := omit .Values.secrets "create" "existingSecretName" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "puppygraph.secretName" $ }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            {{- if or .Values.config.presetSchema .Values.config.files }}
+            - name: volume-config-puppygraph
+              mountPath: /etc/config/puppygraph/
+              readOnly: true
+            {{- end}}
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.singleNode.resources | nindent 12 }}
+          {{/* Readiness is the node agent's /healthz on 8083, which fails until the query engine is up. Liveness is the controlplane's /healthz on 8081: the container keeps running when the controlplane exits, so without it a dead Web UI would never be restarted. */}}
+          {{- $readinessProbe := default (dict) .Values.singleNode.readinessProbe }}
+          {{- $readinessProbeEnabled := true }}
+          {{- if hasKey $readinessProbe "enabled" }}
+          {{- $readinessProbeEnabled = (index $readinessProbe "enabled") }}
+          {{- end }}
+          {{- if $readinessProbeEnabled }}
+          readinessProbe:
+            httpGet:
+              path: {{ include "puppygraph.healthzPath" . }}
+              port: 8083
+            initialDelaySeconds: {{ hasKey $readinessProbe "initialDelaySeconds" | ternary (index $readinessProbe "initialDelaySeconds") 30 }}
+            timeoutSeconds: {{ default 3 (index $readinessProbe "timeoutSeconds") }}
+            periodSeconds: {{ default 10 (index $readinessProbe "periodSeconds") }}
+            failureThreshold: {{ default 5 (index $readinessProbe "failureThreshold") }}
+          {{- end }}
+          {{- $livenessProbe := default (dict) .Values.singleNode.livenessProbe }}
+          {{- $livenessProbeEnabled := true }}
+          {{- if hasKey $livenessProbe "enabled" }}
+          {{- $livenessProbeEnabled = (index $livenessProbe "enabled") }}
+          {{- end }}
+          {{- if $livenessProbeEnabled }}
+          livenessProbe:
+            httpGet:
+              path: {{ include "puppygraph.healthzPath" . }}
+              port: 8081
+            initialDelaySeconds: {{ hasKey $livenessProbe "initialDelaySeconds" | ternary (index $livenessProbe "initialDelaySeconds") 30 }}
+            timeoutSeconds: {{ default 3 (index $livenessProbe "timeoutSeconds") }}
+            periodSeconds: {{ default 10 (index $livenessProbe "periodSeconds") }}
+            failureThreshold: {{ default 6 (index $livenessProbe "failureThreshold") }}
+          {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "/home/ubuntu/prestop.sh"]
+          {{- with .Values.singleNode.extraContainerSpec }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
+      {{/* prestop.sh stops the node agent and then the controlplane, waiting up to 30s for each, so 60s could end in a SIGKILL of the controlplane. */}}
+      terminationGracePeriodSeconds: 120
+      {{- if or .Values.config.presetSchema .Values.config.files }}
+      volumes:
+        - name: volume-config-puppygraph
+          configMap:
+            name: {{ include "puppygraph.configMapName" . }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ include "puppygraph.storageClassName" . }}
+        resources:
+          requests:
+            storage: {{ .Values.singleNode.storage.size }}
+{{- end }}

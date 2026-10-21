@@ -1,0 +1,31 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "cluster" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "puppygraph.controlplaneServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "puppygraph.labels" . | nindent 4 }}
+  {{- with .Values.service.controlplane.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $serviceType := .Values.service.controlplane.type | default "LoadBalancer" }}
+  type: {{ $serviceType }}
+  {{- if and (eq $serviceType "LoadBalancer") .Values.service.controlplane.loadBalancerClass }}
+  loadBalancerClass: {{ .Values.service.controlplane.loadBalancerClass | quote }}
+  {{- end }}
+  selector:
+    {{- include "puppygraph.selectorLabels" . | nindent 4 }}
+    app: {{ include "puppygraph.controlplaneName" . }}
+  ports:
+    - name: web
+      protocol: TCP
+      port: 8081
+      targetPort: 8081
+    - name: grpc
+      protocol: TCP
+      port: 8082
+      targetPort: 8082
+{{- end }}

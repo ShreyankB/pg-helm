@@ -1,0 +1,6 @@
+{{- include "puppygraph.rejectDeploymentModeChange" . -}}
+{{- if eq (include "puppygraph.deploymentMode" .) "single-node" -}}
+{{- include "puppygraph.validateSingleNode" . -}}
+{{- else -}}
+{{- include "puppygraph.validateResourceRequests" . -}}
+{{- end -}}

@@ -1,0 +1,31 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "single-node" }}
+1. PuppyGraph is running in single-node mode. One pod serves:
+   - Web UI and REST API: Port 8081
+   - Gremlin Server: Port 8182
+   - Bolt Server: Port 7687
+
+2. Forward the ports locally, then open http://localhost:8081:
+   kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "puppygraph.singleNodeServiceName" . }} 8081:8081 8182:8182 7687:7687
+
+3. Connect using credentials:
+   {{- include "puppygraph.notesCredentials" . | nindent 3 }}
+
+4. Monitor your PuppyGraph pod:
+   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/name={{ include "puppygraph.name" . }}
+{{- else }}
+1. Access PuppyGraph services:
+   - Web UI: Port 8081 (via controlplane service)
+   - Bolt Server: Port 7687 (via query service)
+
+2. Use the controlplane service for web UI access:
+   kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "puppygraph.controlplaneServiceName" . }} 8081:8081
+
+3. Use the query service for bolt access:
+   kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "puppygraph.queryServiceName" . }} 7687:7687
+
+4. Connect using credentials:
+   {{- include "puppygraph.notesCredentials" . | nindent 3 }}
+
+5. Monitor your PuppyGraph cluster:
+   kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/name={{ include "puppygraph.name" . }}
+{{- end }}

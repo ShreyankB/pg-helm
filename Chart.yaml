@@ -1,0 +1,18 @@
+apiVersion: v2
+appVersion: latest
+description: A Helm chart for PuppyGraph - a distributed graph analytics platform
+home: https://www.puppygraph.com
+keywords:
+- graph
+- analytics
+- database
+- distributed
+- puppygraph
+maintainers:
+- email: contact@puppygraph.com
+  name: PuppyGraph Team
+name: puppygraph
+sources:
+- https://github.com/puppygraph/puppygraph-helm-chart
+type: application
+version: 1.1.0

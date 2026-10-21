@@ -1,0 +1,17 @@
+{{- if or .Values.config.presetSchema .Values.config.files }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "puppygraph.configMapName" . }}
+  namespace: {{ $.Release.Namespace }}
+data:
+  {{- if .Values.config.presetSchema }}
+  schema.json: |
+{{ .Values.config.presetSchema | indent 4 }}
+  {{- end }}
+  {{- range $name, $content := .Values.config.files }}
+  {{ $name }}: |
+{{ $content | indent 4 }}
+  {{- end }}
+{{- end }}

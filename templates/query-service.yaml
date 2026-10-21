@@ -1,0 +1,27 @@
+{{- if eq (include "puppygraph.deploymentMode" .) "cluster" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "puppygraph.queryServiceName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "puppygraph.labels" . | nindent 4 }}
+  {{- with .Values.service.query.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $serviceType := .Values.service.query.type | default "ClusterIP" }}
+  type: {{ $serviceType }}
+  {{- if and (eq $serviceType "LoadBalancer") .Values.service.query.loadBalancerClass }}
+  loadBalancerClass: {{ .Values.service.query.loadBalancerClass | quote }}
+  {{- end }}
+  selector:
+    {{- include "puppygraph.selectorLabels" . | nindent 4 }}
+    app: {{ include "puppygraph.leaderName" . }}
+  ports:
+    - name: bolt
+      protocol: TCP
+      port: 7687
+      targetPort: 7687
+{{- end }}
